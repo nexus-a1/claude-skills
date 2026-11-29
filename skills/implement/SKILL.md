@@ -5,7 +5,7 @@ model: claude-opus-5-5
 userInvocable: true
 description: Implement a feature from saved requirements. Chunk-based commits, parallel QA (tests + review + security), and PR creation. Resumes interrupted sessions from saved state. Runs in the current working tree by default — set `worktree.enabled: true` in `.claude/configuration.yml` to isolate work in a git worktree.
 argument-hint: "[--light] [identifier]"
-allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Task, AskUserQuestion, TeamCreate, TeamDelete, TaskCreate, TaskUpdate, TaskList, TaskGet, SendMessage, EnterWorktree, ExitWorktree
+allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Task, Skill, AskUserQuestion, TeamCreate, TeamDelete, TaskCreate, TaskUpdate, TaskList, TaskGet, SendMessage, EnterWorktree, ExitWorktree
 ---
 
 # Implement Based on Requirements
@@ -23,6 +23,15 @@ End-to-end implementation skill that:
 8. Enforces quality gate with auto-fix feedback loop before PR
 9. Creates PR with target branch confirmation
 10. Offers `/pr-review` after PR creation
+
+**Delivery chain (CL-160).** A `/create-requirements --implement` run hands off to this skill
+with `handoff.implement: true` in `state.json`. That makes this run one step of the delivery
+chain: a few prompts follow the rules in the **Chain run** paragraphs below, and the
+**Chain hop** section at the end hands off to `/pr-review --auto-fix`. This is the user's own
+request, made when they started the chain, so the hand-off is not this skill deciding to
+review. Without that key no **Chain run** paragraph applies and every prompt is as written.
+The chain never merges, never posts a review, never rewrites history or force-pushes, and
+never sets a hook bypass.
 
 ## Configuration
 
@@ -249,6 +258,72 @@ if [[ -f "<WORK_DIR printed above>/{identifier}/state.json" ]]; then
 fi
 ```
 
+**Chain check.** Read whether this run is a chain step, and which step a resumed chain is at.
+Every later **Chain run** paragraph uses the values printed here:
+
+```bash
+[ -n "<WORK_DIR printed above>" ] && [ -d "<WORK_DIR printed above>" ] || exit 1
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+STATE="<WORK_DIR printed above>/{identifier}/state.json"
+if [ -f "$STATE" ]; then
+  # One read of every chain rule: live chain or not, the approval state, the next step.
+  bash "$CHAIN" --op status --state "$STATE" \
+    || printf 'CHAIN_RUN=false\nCHAIN_AUTO_APPROVE=false\nCHAIN_NEXT_STEP=none\n'
+else
+  printf 'CHAIN_RUN=false\nCHAIN_AUTO_APPROVE=false\nCHAIN_NEXT_STEP=none\n'
+fi
+```
+
+A missing line counts as `false` / `none`. Branch on the printed `CHAIN_NEXT_STEP`:
+
+- `none` or `implement` → carry on below, unchanged.
+- `pr_review` or `monitor_pr` → implementation already ended clean; resume the chain at that
+  step. Skip everything else in this skill: 0.2b, 0.3, 0.4, 0.5 and Phases 1 to 6 (nothing is
+  checked out, entered or registered, so Completion Cleanup and Worktree Exit have nothing to
+  undo). Check the saved PR before handing off:
+
+```bash
+[ -n "<WORK_DIR printed above>" ] && [ -d "<WORK_DIR printed above>" ] || exit 1
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op verify-resume --state "<WORK_DIR printed above>/{identifier}/state.json"
+```
+
+  If `RESUME_CHECK` is not `ok`, print the report with that code (`--op report --reason
+  <RESUME_CHECK printed above>`, same preamble as above), show it, and stop.
+
+  A resume is a hand-off like any other, so the approval rule applies. Unless
+  `CHAIN_AUTO_APPROVE` printed `true`, ask first with AskUserQuestion — "Chain for
+  {identifier} is at {step}. Run it now on PR #{pr}?" with **Run it now** and **Stop here** —
+  and when `CHAIN_APPROVAL` printed `changed`, say that the approval choice no longer matches
+  the one recorded at the start. **Stop here** → print the report (`--op report`) and stop.
+
+  Otherwise mark the
+  step started (`--op mark-started --step <CHAIN_NEXT_STEP printed above>`) and hand off, with
+  `{pr}` the printed `RESUME_PR`:
+  - `pr_review`: `Skill(skill: "pr-review", args: "--auto-fix {pr} --chain {identifier}")`
+  - `monitor_pr`: `Skill(skill: "monitor-pr", args: "{pr} --chain {identifier}")`
+
+  A resumed step runs again from its start, and the step before it does not run again.
+- `stopped` or `done` → the chain already stopped or finished, and the chain itself does not
+  run again. Print the report (`--op report`) and show it. Then:
+  - `CHAIN_STOPPED_AT` printed `implement` → the developer may still need this skill, to fix a
+    failed gate or to create a PR that was skipped. Ask with AskUserQuestion: "The chain for
+    {identifier} stopped at implementation. Re-run /implement on it as an ordinary run, with
+    no hand-off?" with **Re-run /implement** and **Stop here**. On **Re-run /implement**, carry
+    on below and treat `CHAIN_RUN` and `CHAIN_AUTO_APPROVE` as `false` for the rest of this
+    run: every prompt is asked as written, the archive offers and 5.4 apply, no chain record
+    is written, and the Chain hop section does nothing. On **Stop here**, stop.
+  - anything else → stop. A stop in review or CI watching is continued with `/pr-review` or
+    `/monitor-pr` on the PR directly.
+
 **Pre-flight validation**: Glob all file paths cited in the requirements context files. If any path does not resolve, warn: `'Stale path detected: {path} — requirements may need refresh.'` Flag but do not block.
 
 Extract:
@@ -360,6 +435,8 @@ If `state.json` doesn't exist or has `type == "implementation"` (resuming), skip
     }
   },
 
+  "handoff": "{the requirements state's handoff object, copied verbatim with its steps; omit the key when it has none}",
+
   "phases": {
     "plan": {"status": "pending"},
     "implement": {"status": "pending", "chunks_completed": 0, "chunks_total": 0},
@@ -373,6 +450,19 @@ If `state.json` doesn't exist or has `type == "implementation"` (resuming), skip
   "implemented_files": [],
   "commits": []
 }
+```
+
+**Chain run** (`CHAIN_RUN` printed `true`): `handoff` must be carried over — without it the
+chain silently ends here. Right after the transition write, mark this step started:
+
+```bash
+[ -n "<WORK_DIR printed above>" ] && [ -d "<WORK_DIR printed above>" ] || exit 1
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op mark-started --state "<WORK_DIR printed above>/{identifier}/state.json" --step implement
 ```
 
 #### 0.4 Update Work Manifest
@@ -794,6 +884,10 @@ Stop execution.
 
 **If normal mode:**
 
+**Chain run with `CHAIN_AUTO_APPROVE` printed `true`:** do not ask; proceed as if the answer
+were y. This is the entry approval of this step, which the chain's `--auto-approve` already
+gave. Every other run asks:
+
 Use AskUserQuestion:
 ```
 Implementation Plan Ready
@@ -1040,7 +1134,7 @@ Options:
 [3] Abort — stop implementation, save state, exit
 ```
 
-- **1 (Re-plan)**: Use Task tool with `subagent_type: "architect"` — prompt it with the original plan, the deviating chunk's diff, and remaining chunks; apply its revised plan for chunks not yet started.
+- **1 (Re-plan)**: Use Task tool with `subagent_type: "architect"` — prompt it with the original plan, the deviating chunk's diff, and remaining chunks; apply its issues to the chunks not yet started and update the plan yourself (the agent validates and never rewrites the plan).
 - **2 (Document and continue)**: Append a `deviation_note` field to the chunk's entry in `state.json` (plan-vs-actual, one line) and proceed to 3.2 step 4.
 - **3 (Abort)**: Same abort handling as the 3.2 commit-failure path — save state, exit.
 
@@ -1141,6 +1235,10 @@ fi
 ```bash
 PLAYWRIGHT_SCOPING_ENABLED=$(resolve_playwright_scoping_enabled)
 ```
+
+**Chain run with `CHAIN_AUTO_APPROVE` printed `true`:** take the `PLAYWRIGHT_SCOPING_ENABLED ==
+"false"` branch below whatever was printed, and never ask. It applies the project's configured
+default and never chooses broader coverage.
 
 If `PLAYWRIGHT_SCOPING_ENABLED == "false"` (opt-out via `implement.playwright_scoping.enabled: false` — see Configuration table above), skip the question and resolve the fixed decision instead of asking every run:
 
@@ -1501,18 +1599,18 @@ Current attempt: 0
    {test_output}
 
    Analyze root cause and fix.
-   Return: Fixed code and explanation.
    ```
 
 3. Re-run tests
 4. If tests pass: Break loop, continue to Phase 4.3
-5. If tests fail and attempt < 3: Continue loop (retry test-fixer)
-6. If tests fail and attempt >= 3: Handle persistent failure
+5. If tests fail and the agent's first line is `Verdict: production-bug`: Break loop, go to Persistent Test Failure Handling and show the agent's report (retrying cannot fix production code it must not change)
+6. If tests fail and attempt < 3: Continue loop (retry test-fixer)
+7. If tests fail and attempt >= 3: Handle persistent failure
 
 **Persistent Test Failure Handling:**
 
 ```
-⚠ Tests still failing after 3 fix attempts
+⚠ Tests still failing after {attempt} fix attempt(s)
 
 Failed tests:
 {test_names}
@@ -1963,6 +2061,24 @@ git push -u origin feature/{identifier}
 
 #### 5.2 Confirm Target Branch
 
+**Chain run with `CHAIN_AUTO_APPROVE` printed `true`:** first check whether the proposal can be
+accepted without a question. The proposal is the base recorded at the start, so the check is
+that it is a plain branch name once an `origin/` prefix is dropped, and present on the remote:
+
+```bash
+[ -n "<WORK_DIR printed above>" ] && [ -d "<WORK_DIR printed above>" ] || exit 1
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op target-base --state "<WORK_DIR printed above>/{identifier}/state.json"
+```
+
+A non-empty `TARGET_BASE` is `{target_branch}` for 5.3: do not ask. An empty one, or any other
+run, asks below. In a chain run, **skip** ends the run early with result `pr_skipped`: go
+straight to Phase 6.2, without 5.3 to 5.6 (see Chain hop).
+
 Use AskUserQuestion:
 
 ```
@@ -2076,6 +2192,10 @@ Prompt: Author a PR body for feature/{identifier} covering commits {base}..HEAD.
 Then run `gh pr create` with the returned title/body inline.
 
 #### 5.3b Offer Archival (PR-creation trigger)
+
+**Chain run** (`CHAIN_RUN` printed `true`, with or without `--auto-approve`): skip this step
+entirely — no offer, no archivist, no state write. The chain report tells the user archiving
+was left to them.
 
 **Goal**: Honor `requirements.archive_on_pr` — the "a pull request was just opened" trigger. This is one of **two distinct** archive trigger points; the other is Phase 6.3 (ticket completion). They are deliberately not collapsed into a single OR-checked call site: PR creation happens here in Phase 5, structurally before Phase 6, so a single post-Phase-6 site could not tell the two occasions apart.
 
@@ -2212,6 +2332,9 @@ Write it **immediately after the archivist returns**, before attempting any publ
 
 #### 5.4 Offer PR Review
 
+**Chain run** (`CHAIN_RUN` printed `true`): do not offer. The Chain hop section at the end of
+this skill hands off to `/pr-review` instead.
+
 ```
 ✓ PR created: {pr_url}
 
@@ -2247,6 +2370,23 @@ Upsert item using `identifier` as unique key:
     "pr": {"status": "completed", "pr_url": "...", "pr_number": 123}
   }
 }
+```
+
+**Chain run** (`CHAIN_RUN` printed `true`): right after writing this, record the step's result.
+It is read from the phases above, so no prompt has to report it. `{target_branch}` is the
+branch 5.3 passed as `--base`, whether 5.2 asked or not, so the report can name it:
+
+```bash
+[ -n "<WORK_DIR printed above>" ] && [ -d "<WORK_DIR printed above>" ] || exit 1
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+R="$(bash "$CHAIN" --op implement-result --state "<WORK_DIR printed above>/{identifier}/state.json" | sed -n 's/^IMPLEMENT_RESULT=//p')"
+[ -n "$R" ] || exit 1
+bash "$CHAIN" --op mark-ended --state "<WORK_DIR printed above>/{identifier}/state.json" --step implement --result "$R" \
+  --set 'target={target_branch}'
 ```
 
 ---
@@ -2357,6 +2497,9 @@ Requirements archive: {one of —
 > report as the last word. The two must not disagree.
 
 #### 6.3 Offer Archival (ticket-completion trigger)
+
+**Chain run** (`CHAIN_RUN` printed `true`, with or without `--auto-approve`): skip this step
+entirely, as at 5.3b.
 
 **Goal**: Honor `requirements.auto_archive` — the "the ticket is finished" trigger. The second of the two distinct trigger points (see Phase 5.3b for why they are separate call sites).
 
@@ -2484,4 +2627,79 @@ Update `state.json`:
     "status": "kept"
   }
 }
+```
+
+## Chain hop
+
+**Runs last, and only in a chain run** (`CHAIN_RUN` printed `true`): after Phase 6.2, Completion
+Cleanup and Worktree Exit, so the session is back in the launch directory and nothing is left
+registered when the next skill starts. Without a chain run this section does nothing. The chain
+needs a single repository: in multi-repo workspace mode the hop cannot compare the PR head, so
+it stops here and prints the report.
+
+1. **Early end.** If this run ended before 5.6 — an abort at any prompt, or **skip** at 5.2 —
+   record the result first, `{chain_result}` being `pr_skipped` for skip at 5.2 and `stopped`
+   for anything else:
+
+```bash
+[ -n "<WORK_DIR printed above>" ] && [ -d "<WORK_DIR printed above>" ] || exit 1
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op mark-ended --state "<WORK_DIR printed above>/{identifier}/state.json" --step implement --result '{chain_result}'
+```
+
+2. **Decide.** Read the hop from saved state, never from memory of this run:
+
+```bash
+[ -n "<WORK_DIR printed above>" ] && [ -d "<WORK_DIR printed above>" ] || exit 1
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op decide --state "<WORK_DIR printed above>/{identifier}/state.json" --step implement
+```
+
+3. **Act on `ACTION`.**
+   - `go` → mark the next step started, then hand off. `{pr}` is the printed `PR`:
+
+```bash
+[ -n "<WORK_DIR printed above>" ] && [ -d "<WORK_DIR printed above>" ] || exit 1
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op mark-started --state "<WORK_DIR printed above>/{identifier}/state.json" --step pr_review
+```
+
+     ```
+     Skill(skill: "pr-review", args: "--auto-fix {pr} --chain {identifier}")
+     ```
+
+     This is a tail call: nothing in this skill runs after it.
+   - `ask` → use AskUserQuestion. When `REASONS` has `auto_approve_changed`, say that the
+     approval choice no longer matches the one recorded at the start:
+
+     ```text
+     Implementation of {identifier} ended clean. PR #{pr} is open.
+
+     Run /pr-review --auto-fix on it now?
+     [Review now]  [Stop here]
+     ```
+
+     **Review now** → as `go`. **Stop here** → print the report as below.
+   - `stop`, `end` or `none` → print the chain's final report, show it as printed, and stop:
+
+```bash
+[ -n "<WORK_DIR printed above>" ] && [ -d "<WORK_DIR printed above>" ] || exit 1
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op report --state "<WORK_DIR printed above>/{identifier}/state.json"
 ```

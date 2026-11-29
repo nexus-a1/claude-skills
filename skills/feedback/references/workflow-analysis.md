@@ -58,15 +58,16 @@ cannot cite has it removed before any challenger is spent on it.
 | Subagent tool calls go through the same PreToolUse hooks as the main loop | The installed plugin's hook copy fires, not a worktree's |
 | Every lookup map indexed by agent-supplied text is `Object.create(null)` | `RULE_BY_CODE['constructor']` on a plain object is truthy, and `byPath['constructor']` makes the citation check throw at the top level after all five agents are paid for |
 
-> **The script reaches no mutation; two of the agents it dispatches still hold `Bash`.** The
+> **The script reaches no mutation; one of the agents it dispatches still holds `Bash`.** The
 > script itself has only `agent()`, `parallel()`, `phase()` and `log()` — no file write, no
 > shell, no network, no issue creation, and a test pins that. That is a claim about the script,
-> not about the fan-out: `code-reviewer` and `quality-guard` declare `Read, Grep, Glob, Bash` in
-> their own frontmatter, and both receive the untrusted artifact bundle. The defense preamble
-> travels with every prompt precisely because it cannot rely on the receiving agent's tool set
-> being narrow. Narrowing those two agents is a separate change with a different blast radius —
-> `/pr-review` and `/implement` dispatch them the same way today — so it is recorded here as a
-> conscious acceptance rather than left to be rediscovered.
+> not about the fan-out: `quality-guard` declares `Read, Grep, Glob, Bash` in its own
+> frontmatter, and it receives the untrusted artifact bundle (`code-reviewer` held `Bash` too
+> until CL-123 narrowed it). The defense preamble travels with every prompt precisely because
+> it cannot rely on the receiving agent's tool set being narrow. Narrowing `quality-guard` is a
+> separate change with a different blast radius — `/pr-review` and `/implement` dispatch it the
+> same way today — so it is recorded here as a conscious acceptance rather than left to be
+> rediscovered.
 
 **Cost.** The fan-out is fixed at two analysts plus three challengers — five agent calls,
 whatever the session contains. Challenger cost does not scale with the number of deductions;

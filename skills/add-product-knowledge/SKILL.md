@@ -309,7 +309,7 @@ Invalidate the manifest so `product-expert` picks up the new file immediately:
 ```bash
 MANIFEST="<KB_PATH printed above>/manifest.json"
 if [[ -f "$MANIFEST" ]]; then
-  # Touch last_updated to force product-expert to rebuild on next read
+  # Touch last_updated so the manifest reads as stale; /rebuild-index product-knowledge refreshes it
   _TMP=$(mktemp) && jq '.last_updated = "1970-01-01T00:00:00Z"' "$MANIFEST" > "$_TMP" \
     && mv "$_TMP" "$MANIFEST"
 fi

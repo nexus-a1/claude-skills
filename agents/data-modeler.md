@@ -101,7 +101,7 @@ Document these patterns when found:
 3. Map relationships and identify patterns
 4. Identify what changes are needed for the feature
 5. Assess migration safety for proposed changes
-6. **Query actual data state** - For config-driven features, do not rely solely on schema analysis. Request that the orchestrator delegates to the database-analyst agent to query actual records. Schema tells you column types; data tells you INSERT vs UPDATE.
+6. **Flag data-state questions** - You cannot query data. When the answer depends on actual records (INSERT vs UPDATE, per-tenant rows vs global defaults), say so and list the question under an **Open data questions** heading instead of guessing.
 7. **Verify before recommending** - Before recommending a config_schema migration or constraint change, read the actual migration file. Confirm whether the constraint exists. Reference the file path and line in your recommendation.
 
 ## Output Format

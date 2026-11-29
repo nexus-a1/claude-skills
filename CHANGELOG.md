@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.57.0] - 2026-11-29
+
+## What's Changed
+
+51 commits across four pull requests: 9 feat, 32 fix, 6 docs, 2 test, 1 refactor, 1 chore. No breaking changes. Every new flag is opt-in.
+
+### Features
+
+- **Delivery chain** (#461, CL-160): `/create-requirements --implement [--auto-approve] [--monitor]` hands a finished session on to `/implement`, then `/pr-review --auto-fix`, then optionally `/monitor-pr`. State lives in the session's `state.json` under `handoff`, written only by the new helper `plugin/shared/delivery-chain/chain-state.sh`. `--auto-approve` answers only three prompts (plan approval, Playwright scoping, target branch). Every flagged prompt is still asked. The chain never merges, never posts a review, never force-pushes and never sets a hook bypass. `/pr-review` and `/monitor-pr` gain a `--chain <id>` flag for this. See ADR 020.
+- **pr-review** (#459, CL-161): `--auto-fix-minor` adds one final pass over the minor findings the panel verified, once a round would otherwise end clean. The next round reviews that commit.
+- **skill-review** (#460): `--agent` reviews a plugin agent the same way it reviews a skill.
+
+### Bug Fixes
+
+- **agents** (#462, CL-123): fixes from the 2026-11-28 agent reviews. Callers can now set scope and output for the requirements agents. test-writer and playwright-engineer get a report-only mode. code-reviewer drops its unused Bash. security-auditor, security-requirements and database-analyst are tightened. archivist prints the resolved KB path and stops echoing scan matches. refactorer can apply a fix its caller owns. `/implement` matches the architect and test-fixer contracts.
+- **delivery-chain** (CL-160): every step after the first hand-off now requires a recorded hand-off pass. A bad report-only target branch is dropped rather than losing the result. A review that ended without a count reports "unknown" unpushed commits, not "none".
+- **pr-review** (CL-161): a minors-only pass with an incomplete review now ends `needs-human`.
+
+### Other Changes
+
+- **models** (CL-123): Fable and Mythos 5.2 are now the current catalog IDs.
+- Docs: ADR 020 (delivery chain), the agent reference synced with the review fixes, and the 2026-11-28 agent assessments.
+- Tests: contract tests pin the chain wiring in all four skills and the `--auto-fix-minor` contract.
+
+**Full Changelog**: https://github.com/nexus-a1/claude/compare/v1.56.0...v1.57.0
+
 ## [1.56.0] - 2026-11-28
 
 ## What's Changed

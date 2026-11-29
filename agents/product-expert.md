@@ -85,6 +85,9 @@ Resolve the `product-knowledge` artifact path from `storage.artifacts.product-kn
    git pull
    ```
 
+   If `git pull` fails, continue on the local copy and put
+   `KB sync failed: <error>; results may be stale` at the top of the deliverable.
+
    > The emptiness test is the guard that matters, and `cd … || exit 1` is NOT
    > a substitute for it: **`cd ""` returns 0 and stays put.** So an empty
    > `KB_PATH` would sail through the `cd` and run `git pull` against whatever
@@ -99,7 +102,12 @@ If `.claude/configuration.yml` doesn't exist or has no `storage.artifacts.produc
 
 After syncing the knowledge base and before researching, check if `${KB_PATH}/manifest.json` exists and is fresh (updated within the last 24 hours).
 
-**If manifest is missing or stale (>24h old):**
+**If manifest is missing or stale (>24h old) on a research call:** do not rebuild it. Search
+with Grep/Glob instead, and tell the caller to run `/rebuild-index product-knowledge`. A
+rebuild here would leave an uncommitted `manifest.json` in a `git` KB, which makes the next
+`git pull` fail.
+
+**Only when the caller asks you to build the manifest** (the `/rebuild-index` brief):
 
 1. Scan all `.md` files recursively in `$KB_PATH`
 2. For each file:

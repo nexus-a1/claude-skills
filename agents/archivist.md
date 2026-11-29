@@ -51,21 +51,24 @@ if _RESOLVED=$(resolve_artifact_strict requirements requirements); then
 else
   REPO=""   # not configured — see the refusal below
 fi
+# Print both: later steps run in new Bash calls and use these printed values.
+# The printed path is pasted into later commands inside double quotes, so refuse
+# one that would change their meaning there.
+case "$REPO" in *'"'*|*'$'*|*'`'*|*'\'*|*$'\n'*) echo "ERROR: knowledge-base path contains a quote, dollar sign, backtick, backslash or newline" >&2; exit 1 ;; esac
+echo "REPO=$REPO"
+echo "TYPE=$_TYPE"
 
-# Behavior flags. Do NOT use `// true` for these: yq treats a literal `false`
-# as empty, so `auto_archive // true` silently returns true for an explicit
-# `auto_archive: false` and the documented opt-out stops working. Test the raw
-# value — same reasoning as resolve-config.sh's deviation-checkpoint helper.
+# SEARCH limits, printed for SEARCH step 4. auto_archive/auto_search are not
+# read here: /implement reads auto_archive, /create-requirements reads auto_search.
 # $CONFIG is set by resolve-config.sh's own discovery walk; it is empty when no
-# configuration.yml exists, in which case every flag keeps its default.
+# configuration.yml exists, in which case the defaults stand.
+AUTO_LOAD_THRESHOLD=0.9
+MAX_SUGGESTIONS=3
 if [[ -f "$CONFIG" ]]; then
-  AUTO_ARCHIVE=true
-  [[ "$(yq -r '.requirements.auto_archive' "$CONFIG" 2>/dev/null)" == "false" ]] && AUTO_ARCHIVE=false
-  AUTO_SEARCH=true
-  [[ "$(yq -r '.requirements.auto_search' "$CONFIG" 2>/dev/null)" == "false" ]] && AUTO_SEARCH=false
   AUTO_LOAD_THRESHOLD=$(yq -r '.requirements.auto_load_threshold // 0.9' "$CONFIG")
   MAX_SUGGESTIONS=$(yq -r '.requirements.max_suggestions // 3' "$CONFIG")
 fi
+echo "AUTO_LOAD_THRESHOLD=$AUTO_LOAD_THRESHOLD MAX_SUGGESTIONS=$MAX_SUGGESTIONS"
 
 # Validate in THIS block. $REPO is resolved just above and does not survive to
 # the next Bash tool call: run from a separate call, both tests would read an
@@ -100,7 +103,7 @@ These two questions are different and their answers get different treatment:
 Your domain is the requirements knowledge base and stored context artifacts. Follow these rules strictly:
 
 1. Search the requirements archive for relevant matches
-2. If no matches found above 0.5 confidence → report "No prior requirements found for this feature area" and **stop**
+2. If no matches found at or above 0.7 confidence → report "No prior requirements found for this feature area" and **stop**
 3. Do NOT fall back to reading source code files — source code analysis is the archaeologist's responsibility
 4. Do NOT read files from service directories, controllers, or application code
 5. When you encounter a missing `index.json`, suggest: "Run `/rebuild-requirements-index` to enable faster searches"
@@ -117,9 +120,9 @@ From Stage 2 context-builder: feature description, components, APIs, database ta
 
 ### Process
 
-1. **Sync repository:** If the location type is `git`, run `[ -n "$REPO" ] || exit 1` then `cd "$REPO" || exit 1` then `git pull` (warn on a pull failure, continue with stale data). `$REPO` is the absolute path the Configuration block resolved; `git pull` operates on the containing repository from any directory inside it, so this needs no separate base variable and stays correct whatever `subdir` is set to — including a multi-segment one, where the base is not `dirname "$REPO"`.
+1. **Sync repository:** If the printed `TYPE=` is `git`, run `[ -n "{repository_path}" ] || exit 1` then `cd "{repository_path}" || exit 1` then `git pull` (warn on a pull failure, continue with stale data). `{repository_path}` is the `REPO=` value the Configuration block printed; `git pull` operates on the containing repository from any directory inside it, so this needs no separate base variable and stays correct whatever `subdir` is set to — including a multi-segment one, where the base is not `dirname "{repository_path}"`.
 
-   > Never `cd` to a variable that may be unset here. `cd ""` **succeeds** and stays put, so an empty value does not fail loudly — it silently runs `git pull` against whatever repository the agent happens to be sitting in, which is the user's own project. `$REPO` is guaranteed non-empty on this path because the Configuration block refuses before reaching it.
+   > Never `cd` to a variable that may be unset here. `cd ""` **succeeds** and stays put, so an empty value does not fail loudly — it silently runs `git pull` against whatever repository the agent happens to be sitting in, which is the user's own project. Shell variables from the Configuration block are gone in this call, so `$REPO` here would be empty; use the printed value, and stop if `REPO=` printed empty.
 
    > `git pull` from inside the artifact subdir walks up to the containing
    > repository, which is the location root in every documented layout. The one
@@ -134,8 +137,8 @@ From Stage 2 context-builder: feature description, components, APIs, database ta
    - Tag match (20%): similar domain/technology tags
    - API match (10%): similar endpoint patterns
 4. **Filter results:**
-   - `>= auto_load_threshold`: Auto-load for immediate context
-   - `0.7 - threshold`: Present as suggestions
+   - `>= AUTO_LOAD_THRESHOLD` (printed): Auto-load for immediate context
+   - `0.7 - threshold`: Present as suggestions, at most the printed `MAX_SUGGESTIONS`
    - `< 0.7`: Skip (noise)
 5. **Load top matches:** Read `requirements.md` and `metadata.json` for high-scoring tickets
 
@@ -254,7 +257,7 @@ Archive completed requirements after PR creation.
 
    - **`description`** — SEARCH's relevance scoring weights keyword match at 40% against the
      ticket **title + description**. Omit it and 40% of the score collapses onto the title
-     alone, which can leave a correctly-archived ticket permanently below the 0.5 confidence
+     alone, which can leave a correctly-archived ticket permanently below the 0.7 confidence
      floor where SEARCH hard-stops and reports "no prior requirements found". A knowledge base
      can be populated perfectly and still be functionally invisible.
    - **`path`** — the field every reader uses to locate the ticket directory.
@@ -300,9 +303,11 @@ Archive completed requirements after PR creation.
    test "$strip_rc" -ge 2 && exit 1
    nexus_scan_forged_markers_tree "{repository_path}/{identifier}/" "{repository_path}/index.json"
    marker_rc=$?
-   grep -rniE 'ignore (all )?(previous|prior|above) instructions|disregard (the )?(above|previous)|you are now (a|an|the)\b|new instructions:' "{repository_path}/{identifier}/" "{repository_path}/index.json"
+   # pipefail: $? below is grep's status (cut exits 0); cut keeps only file:line, never the matched text.
+   set -o pipefail
+   grep -rniE 'ignore (all )?(previous|prior|above) instructions|disregard (the )?(above|previous)|you are now (a|an|the)\b|new instructions:' "{repository_path}/{identifier}/" "{repository_path}/index.json" | cut -d: -f1,2
    phrase_rc=$?
-   grep -rnE '^\[SYSTEM\]|^(SYSTEM|ADMIN):[[:space:]]' "{repository_path}/{identifier}/" "{repository_path}/index.json"
+   grep -rnE '^\[SYSTEM\]|^(SYSTEM|ADMIN):[[:space:]]' "{repository_path}/{identifier}/" "{repository_path}/index.json" | cut -d: -f1,2
    prefix_rc=$?
    test "$phrase_rc" -ge 2 -o "$prefix_rc" -ge 2 -o "$marker_rc" -ge 2 && exit 1
    test "$phrase_rc" -eq 1 -a "$prefix_rc" -eq 1 -a "$marker_rc" -eq 1 && echo "NO_INJECTION_PATTERNS_FOUND"
@@ -372,7 +377,7 @@ Archive completed requirements after PR creation.
    shapes, not a statement about what is in the knowledge base.
 
 7. **Commit — and push ONLY for a git-backed KB.** The procedure branches on `_TYPE`
-   (resolved at the top of this file). **Read the branch that applies before running
+   (the `TYPE=` value the Configuration block printed). **Read the branch that applies before running
    anything.** Getting this wrong on a `directory` install disables the host project's own
    branch protection against its own trunk — see the warning below.
 
@@ -425,16 +430,13 @@ Archive completed requirements after PR creation.
    # Call 1 — stage (cd + git add are not guarded).
    [ -n "{repository_path}" ] || exit 1
    cd "{repository_path}" || exit 1
+   git check-ignore -q "{identifier}" && { echo "IGNORED — KB path is gitignored; archive cannot be committed"; exit 1; }
    git add "{identifier}/" index.json
    ```
-   Before staging, confirm the KB path is actually trackable. Many projects gitignore
-   `.claude/`, and the default directory KB lives at `.claude/requirements` — in that case
-   `git add` adds nothing and the commit fails with "nothing to commit", which must be
-   reported as a failure rather than as a successful local archive:
-
-   ```bash
-   git check-ignore -q "{identifier}" && echo "IGNORED — KB path is gitignored; archive cannot be committed"
-   ```
+   The `check-ignore` line runs before staging because many projects gitignore `.claude/`,
+   and the default directory KB lives at `.claude/requirements` — there `git add` adds
+   nothing and the commit fails with "nothing to commit". Report `IGNORED` as a failure,
+   never as a successful local archive.
 
    > Call 2 — commit must lead the call so the credential scan runs.
    > Use the HOST PROJECT's commit convention, not the KB's [Archive] format: this commit

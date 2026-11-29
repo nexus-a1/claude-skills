@@ -47,7 +47,7 @@ Four properties the classic path does not have:
 | The commit at `## Phase 7` | The script has no shell. More to the point, a commit is a mutation, and a mutation reachable from a fan-out is reachable more than once. |
 | The worktree (Phase 0 / post-Phase 7 teardown) | Filesystem and `git worktree`, neither of which exists here. |
 | The three-rejection deadlock counter | It must survive a round, a fallback to the classic path, and a re-entry into this script. State inside the script does not. See **The deadlock counter** below. |
-| Every mutation any dispatched agent could make | The script performs none, and dispatches no agent whose role is to write. Two of the three (`quality-guard`, `code-reviewer`) do hold unscoped `Bash` in their own definitions, so the honest statement is that **no dispatched agent can write or edit a file**, and any `git` verb one of them reached for would still meet `git-mutation-guard.sh` — subagent tool calls go through the same PreToolUse hooks as the main loop. |
+| Every mutation any dispatched agent could make | The script performs none, and dispatches no agent whose role is to write. One of the three (`quality-guard`) does hold unscoped `Bash` in its own definition, so the honest statement is that **no dispatched agent can write or edit a file**, and any `git` verb it reached for would still meet `git-mutation-guard.sh` — subagent tool calls go through the same PreToolUse hooks as the main loop. |
 | Every `AskUserQuestion` | The script cannot ask anything. The escalation at the deadlock is the lead's. |
 | Reading `--spec` | The script has no filesystem. The lead reads the file and passes the AC text verbatim in `args.specAcs`. |
 

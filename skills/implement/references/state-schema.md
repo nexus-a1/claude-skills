@@ -73,3 +73,30 @@ target depends on this resolving correctly.
 
 `ticket` is the key used as the commit and PR-title prefix, or `null` when the run has none.
 `ticket_asked` is `true` once Phase 3.0 has settled it, so a resumed run never asks again.
+
+`handoff` is present only for a delivery-chain run (`/create-requirements --implement`, CL-160).
+Phase 0.3 copies it verbatim from the requirements state; absent means no chain. Only
+`plugin/shared/delivery-chain/chain-state.sh` writes `handoff.steps`, and nothing after
+`/create-requirements` writes the four flags:
+
+```json
+"handoff": {
+  "implement": true,
+  "auto_approve": false,
+  "auto_approve_recorded": false,
+  "monitor": false,
+  "status": "handed_off",
+  "steps": {
+    "requirements": {"status": "ended", "result": "clean | flagged | stopped | declined", "flags": [], "ended_at": "..."},
+    "implement":    {"status": "started | ended", "result": "clean | qa_failed | gaps | tests_skipped | pr_failed | pr_skipped | head_moved | head_unknown | stopped", "target": "master", "started_at": "...", "ended_at": "..."},
+    "pr_review":    {"status": "started | ended", "result": "clean | needs-human | cap-reached | not-converging | stopped",
+                     "verdict": "approve", "reviewed_sha": "<40 hex>", "rounds": 1, "left_for_you": 0, "minor": 0,
+                     "contested": 0, "unpushed": 0, "unpushed_at": "checkout | worktree", "started_at": "...", "ended_at": "..."},
+    "monitor_pr":   {"status": "started | ended", "result": "ready_to_merge | awaiting_review | merged | closed | iteration_cap_hit | handed_off | blocked_needs_human | ci_stuck | ci_timeout | gh_failed",
+                     "final_sha": "<40 hex>", "started_at": "...", "ended_at": "..."}
+  }
+}
+```
+
+Step records hold typed values only. `auto_approve_recorded` is a copy of `auto_approve` written
+at the start; a hop where the two differ asks instead of going on.

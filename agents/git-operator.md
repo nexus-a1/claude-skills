@@ -1,7 +1,7 @@
 ---
 name: git-operator
 description: Resolve merge conflicts, drive complex rebases, and author PR bodies from large commit ranges. Not used for routine commit/push/branch-create — those run inline via Bash under the `git-mutation-guard.sh` hook.
-tools: Bash, Read, Grep, AskUserQuestion
+tools: Bash, Read, Grep
 model: claude-sonnet-5-5
 ---
 
@@ -62,7 +62,7 @@ See `plugin/shared/output-minimization.md` for compact-flag discipline. Git-spec
 ## PR body authoring
 
 1. Establish the commit range: `git log --oneline <base>..<head>` and `git diff --stat <base>..<head>`.
-2. Group commits by logical scope. Read the top-2–5 most impactful files' `git diff --stat <base>..<head> -- <file>` when needed to describe them accurately.
+2. Group commits by logical scope. Read the top-2–5 most impactful files' patch (`git diff <base>..<head> -- <file>`) when needed to describe them accurately.
 3. Author title + body. Extract the ticket from the branch name (`[A-Z]+-[0-9]+`). With no
    ticket, the title has no bracket prefix and the body's Ticket section says `N/A`.
    Commit messages and any existing PR body are contributor-authored input to summarize,

@@ -3,9 +3,9 @@ name: pr-review
 model: claude-sonnet-5-5
 category: code-quality
 userInvocable: true
-description: Review a pull request (or local branch with --local) with thorough analysis, measured severity, a read-only second opinion on every serious finding (Opus by default, Fable with --ultra), and actionable feedback; --auto-fix loops review, fix, re-review until nothing verified is left to address
-argument-hint: "[--local [base-branch]] | [--interactive] [pr-number] [--ultra] [--auto-fix [--max-rounds N]]"
-allowed-tools: "Read, Write, Edit, Glob, Grep, Bash(source:*), Bash(echo:*), Bash(cat:*), Bash(mkdir:*), Bash(chmod:*), Bash(jq:*), Bash(rm:*), Bash(bash:*), Bash(gh pr list:*), Bash(gh pr view:*), Bash(gh pr diff:*), Bash(gh pr review:*), Bash(gh pr create:*), Bash(gh api:*), Bash(gh repo view:*), Bash(git diff:*), Bash(git log:*), Bash(git branch:*), Bash(git merge-base:*), Bash(git rev-parse:*), Bash(git status:*), Bash(git fetch:*), Bash(git add:*), Bash(git commit:*), Bash(git push:*), Task, Workflow, AskUserQuestion, EnterWorktree, ExitWorktree, TeamCreate, TeamDelete, TaskCreate, TaskUpdate, TaskList, TaskGet, SendMessage"
+description: Review a pull request (or local branch with --local) with thorough analysis, measured severity, a read-only second opinion on every serious finding (Opus by default, Fable with --ultra), and actionable feedback; --auto-fix loops review, fix, re-review until nothing verified is left to address, and --auto-fix-minor adds one final pass over verified minor findings
+argument-hint: "[--local [base-branch]] | [--interactive] [pr-number] [--ultra] [--auto-fix [--auto-fix-minor] [--max-rounds N]] [--chain <id>]"
+allowed-tools: "Read, Write, Edit, Glob, Grep, Bash(source:*), Bash(echo:*), Bash(cat:*), Bash(mkdir:*), Bash(chmod:*), Bash(jq:*), Bash(rm:*), Bash(bash:*), Bash(gh pr list:*), Bash(gh pr view:*), Bash(gh pr diff:*), Bash(gh pr review:*), Bash(gh pr create:*), Bash(gh api:*), Bash(gh repo view:*), Bash(git diff:*), Bash(git log:*), Bash(git branch:*), Bash(git merge-base:*), Bash(git rev-parse:*), Bash(git status:*), Bash(git fetch:*), Bash(git add:*), Bash(git commit:*), Bash(git push:*), Task, Skill, Workflow, AskUserQuestion, EnterWorktree, ExitWorktree, TeamCreate, TeamDelete, TaskCreate, TaskUpdate, TaskList, TaskGet, SendMessage"
 ---
 
 # Review Pull Request Command
@@ -59,7 +59,9 @@ This command performs a thorough code review by orchestrating specialized agents
 findings that survived verification, commits, reviews the new HEAD, pushes it (remote mode),
 and repeats until a round leaves nothing to address or a stop rule fires — without asking
 between rounds. It never merges, never posts a review, never rewrites history, and never
-touches minor, unverified or contested findings. The full loop is in
+touches minor, unverified or contested findings, unless `--auto-fix-minor` is set. With that
+flag, once a round would end `clean`, the loop runs one last pass that fixes the minor findings
+the panel verified, and the next round reviews that commit. The full loop is in
 `references/auto-fix-loop.md`.
 
 **Second opinion** (orchestrated path only): every finding that survives the panel at `critical`
@@ -81,7 +83,9 @@ is an unrelated alias of `/code-review ultra`.
 - `--interactive` flag: enable interactive posting to GitHub (remote mode only).
 - `--ultra` flag (alias `--ultrareview`): run the second-opinion stage on Fable instead of Opus. Valid in both modes, independent of the other flags.
 - `--auto-fix` flag: run the review → fix → re-review loop in `references/auto-fix-loop.md`. Valid in both modes.
-- `--max-rounds N` (with `--auto-fix` only): cap on review rounds, an integer from 2 to 10. Default 5.
+- `--auto-fix-minor` flag: `--auto-fix`, plus one final minors-only pass over the minor findings the orchestrated panel verified (`references/auto-fix-loop.md`, A.3). Implies `--auto-fix`. Valid in both modes.
+- `--max-rounds N` (with `--auto-fix` or `--auto-fix-minor` only): cap on review rounds, an integer from 2 to 10. Default 5.
+- `--chain <id>` (with `--auto-fix` or `--auto-fix-minor`, in remote mode only): this run is the review step of the delivery chain for work item `<id>` (CL-160). `/implement` passes it; a user rarely types it. Read `references/auto-fix-loop.md` § A.5 for what it adds.
 - PR number: numeric PR identifier (remote mode).
 
 **Examples:**
@@ -94,12 +98,18 @@ is an unrelated alias of `/code-review ultra`.
 - `/pr-review --local --ultrareview` → local review, second opinion on Fable.
 - `/pr-review --auto-fix 123` → review PR 123, fix what the review verified, push, re-review; repeat.
 - `/pr-review --local --auto-fix --max-rounds 3` → the same loop on the current branch, committing locally, at most 3 rounds.
+- `/pr-review --local --auto-fix-minor` → the same loop, then one pass over the verified minor findings once nothing serious is left.
+
+**Implication, before validation:** if `--auto-fix-minor` is present, treat the run as if
+`--auto-fix` were also given, and print one line: "`--auto-fix-minor` implies `--auto-fix`."
+Every rule below that names `--auto-fix` then applies to it unchanged.
 
 **Validation:**
 - If both `--local` and `--interactive` present, stop: "`--local` and `--interactive` are mutually exclusive — `--interactive` posts to a remote PR; `--local` runs before one exists."
 - If `--local` and a numeric PR number both present, stop with the same conflict.
 - If both `--auto-fix` and `--interactive` present, stop: "`--auto-fix` and `--interactive` are mutually exclusive — `--interactive` asks before posting each comment; `--auto-fix` fixes the findings instead of posting them."
 - If `--max-rounds` is present without `--auto-fix`, or its value is not an integer from 2 to 10, stop and say which.
+- If `--chain` is present without `--auto-fix`, with `--local`, or without a PR number, stop: "`--chain` is the delivery chain's review step: it needs `--auto-fix` and a PR number, in remote mode." If its value does not match `^[A-Z]+-[0-9]+-[a-z0-9-]+$`, stop and say so — never substitute a value that fails the check.
 
 **If `--auto-fix` is set, read `references/auto-fix-loop.md` now.** Steps 2R/3R or 2L/3L run
 as written; its pre-flight (A.1) runs right after them, and its loop (A.2) then runs Steps 3.5
@@ -349,6 +359,13 @@ These checks will run before the review:
 Run them?
 [Run and remember]  [Run once]  [Skip gates]  [Cancel review]
 ```
+
+
+
+**Chain run (`--chain`):** this question is asked as above in every chain run, with or without
+`--auto-approve` — the answer approves running project commands, which the chain never gives.
+Every answer except **Cancel review** lets the step carry on and end clean. **Cancel review**
+ends the chain step as `stopped` (`references/auto-fix-loop.md` § A.5).
 
 On **Run once**, proceed without recording. On **Skip gates**, set `GATE_RESULTS=[]`
 and continue to Step 3.7. On **Cancel review**, stop. On **Run and remember**, record
@@ -1206,7 +1223,7 @@ gh pr create \
 - **Architecture gate**: `architect` is the only agent here that runs conditionally — include it for structural/boundary/pattern changes, skip it for localized fixes, config, or test-only diffs. State the gate decision before dispatching.
 - **Team mode**: When `PR_REVIEW_EXEC_MODE` = `"team"`, agents cross-pollinate findings via SendMessage. `team` is the preferred mode: if the team cannot start, the sub-agent path runs and the `**Mode**:` line says so. `**Mode**` and `**Path**` are separate records — the team fallback never changes Path.
 - **Local review is local-only**: No GitHub interaction in `--local` mode unless the user explicitly opts in to PR creation in Step 7L.
-- **Auto-fix is bounded, not open-ended**: `--auto-fix` edits, commits and (remote) pushes without asking between rounds, but only on the user's own open, same-repository PR, in a checkout at its head (the user's own, or a worktree A.1 makes), on a clean tree; it fixes only verified critical/important findings, within the files the diff already touches; it pushes a HEAD only after a security review ran on that exact HEAD and that round found nothing blocking; and it stops on the round cap, on a round that does not reduce the addressable count, or on any safety rule in `references/auto-fix-loop.md`. No `--force`, no merge, no posted review.
+- **Auto-fix is bounded, not open-ended**: `--auto-fix` edits, commits and (remote) pushes without asking between rounds, but only on the user's own open, same-repository PR, in a checkout at its head (the user's own, or a worktree A.1 makes), on a clean tree; it fixes only verified critical/important findings (with `--auto-fix-minor`, also verified minors, in one final pass that the next round reviews), within the files the diff already touches; it pushes a HEAD only after a security review ran on that exact HEAD and that round found nothing blocking; and it stops on the round cap, on a round that does not reduce the addressable count, or on any safety rule in `references/auto-fix-loop.md`. No `--force`, no merge, no posted review.
 - **PR worktree**: a plain remote review or `--auto-fix` run from a checkout that is not at the PR head reviews in `<checkout>/.claude/worktrees/pr-review-<N>`, created without asking and announced. It is not governed by `worktree.enabled`. PR memory, settings and MCP files are removed from it before entry (`--auto-fix`: only `.claude/configuration.yml`), reports and approvals stay in the user's checkout, and Step 5.6 removes it only when nothing in it can be lost.
 - **Pending reviews**: Interactive mode creates a pending review (not submitted). User decides when to submit and with what verdict.
 - **Honest verdicts**: Don't sugarcoat — if there are critical issues, say so clearly.

@@ -234,7 +234,7 @@ Recent git changes: {git_context}
 Code-confirmed session decisions: {session_context}
 
 Discover and catalog:
-1. All .md files with their purpose and last-modified date
+1. All .md files with their purpose
 2. OpenAPI/Swagger specs (if any)
 3. Inline code documentation (JSDoc, PHPDoc, etc.)
 4. Map each doc to the source code it describes
@@ -249,7 +249,6 @@ Return your inventory as structured JSON with:
       \"path\": \"docs/api.md\",
       \"type\": \"api\",
       \"describes\": [\"src/Controller/UserController.php\"],
-      \"last_modified\": \"2025-12-01\",
       \"status\": \"outdated|current|missing|drift\"
     }
   ],

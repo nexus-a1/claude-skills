@@ -1,6 +1,6 @@
 # Auto-fix loop (`--auto-fix`)
 
-Read this when Step 1 parsed `--auto-fix`. It wraps Steps 3.5 through 5.5 of `SKILL.md` in a
+Read this when Step 1 parsed `--auto-fix` (or `--auto-fix-minor`, which implies it). It wraps Steps 3.5 through 5.5 of `SKILL.md` in a
 loop and adds a fix step between rounds; everything those steps say still applies inside a
 round, except where this file overrides it.
 
@@ -26,8 +26,10 @@ are what bound it.
 - **No history rewrite.** Fixes are new commits on top. No `--force`, no amend, no rebase.
 - **No pushes in `--local` mode.** Local mode commits fixes to the current branch and stops
   there; creating the PR is still Step 6L's question.
-- **No fixing what the review did not verify.** Minor findings, `[UNVERIFIED]` findings,
-  contested findings and dropped findings are reported, never edited for. See A.3.
+- **No fixing what the review did not verify.** `[UNVERIFIED]` findings, contested findings
+  and dropped findings are reported, never edited for. Minor findings are too, unless
+  `--auto-fix-minor` is set; then only verified minors, and only in the one final pass A.3
+  describes. See A.3.
 
 ---
 
@@ -210,6 +212,8 @@ before round 1.
 
 Rounds are numbered `k = 1 … {MAX_ROUNDS}`. Keep a ledger in the conversation, one row per
 round: head sha, path taken, addressable count, fixed / declined ids, pushed (yes / held / no).
+With `--auto-fix-minor`, mark the round that ran the minors-only pass `minor pass`, and give it
+its own counts: minors fixed and minors declined, stale or out-of-scope.
 
 ### 1. Diff
 
@@ -273,7 +277,7 @@ Work through these in order. The first that applies ends the loop with the statu
    regression; it is reported, not fixed — gate failures are not findings.
 2. **Push the reviewed HEAD** (remote mode, `k > 1` only — round 1's HEAD is already the PR's).
    The pre-push security confirmation is a claim that a security review ran on this exact
-   HEAD, and this round's review is that review. Two conditions, checked in order:
+   HEAD, and this round's review is that review. These conditions, checked in order:
 
    - **The security review ran.** Apply Step 7L.3's assertion verbatim to this round's
      result — orchestrated: `coverage` has `{ dimension: "security", produced: true }`;
@@ -289,7 +293,15 @@ Work through these in order. The first that applies ends the loop with the statu
      both conditions pushes every commit before it, and if none does, the summary lists the
      commits as unpushed.
 
-   When both hold, record the confirmation and push, each in its own call. The confirmation
+   - **With `--auto-fix-minor` only: the review of a minors-only pass commit is complete.** In
+     the round that reviews the commit a minors-only pass made (A.3), hold the push (record
+     `held`, not a stop) unless the round took the orchestrated path, every dimension in
+     `coverage` produced a result, `panelIntegrity.complete` is true, and no `critical` or
+     `important` finding survived (none that was not dropped). The run then ends with the
+     commit unpushed, and the summary lists it. Without the flag this condition does not
+     exist.
+
+   When all of them hold, record the confirmation and push, each in its own call. The confirmation
    is recorded only if HEAD is still the commit this round reviewed, which step 1 printed:
 
    ```bash
@@ -315,7 +327,12 @@ Work through these in order. The first that applies ends the loop with the statu
    the PR's `headRefName` — no branch name is substituted into the command.
 
    A rejected push (the remote moved, a hook refused) → `stopped`. Never retry with `--force`.
-3. **Nothing addressable** (A.3's selection is empty) → `clean` if every condition below
+3. **Review of a minor-pass commit is incomplete** (`--auto-fix-minor` only, both modes) →
+   `needs-human`. Applies only in the round that reviews the commit a minors-only pass made,
+   when that round took the classic path, a dimension in `coverage` produced no result, or
+   `panelIntegrity.complete` is false — whatever findings it filed. The pass commit stays
+   unpushed, and the summary says the status came from the review of the pass commit.
+4. **Nothing addressable** (A.3's selection is empty) → `clean` if every condition below
    holds, otherwise `needs-human`:
    - the verdict rule in Step 5 gives `Approve` / `Ready for PR`;
    - every dimension in `coverage` produced a result (orchestrated) or every dispatched agent
@@ -324,8 +341,25 @@ Work through these in order. The first that applies ends the loop with the statu
 
    An empty list because nothing could be verified is not a clean review, and the summary must
    not call it one.
-4. **Round cap reached** (`k == {MAX_ROUNDS}`) → `cap-reached`.
-5. **Not converging** (`k > 1` and this round's addressable count is not lower than the previous
+
+   **Minor pass (`--auto-fix-minor` only).** Instead of ending `clean`, go to A.3 as a
+   minors-only pass when **all** of these hold:
+   - this step would give `clean` (never on `needs-human`);
+   - this round took the orchestrated path;
+   - A.3's minor selection is not empty;
+   - no minors-only pass has run yet in this run (once per run);
+   - `k < {MAX_ROUNDS}`, so a round is left to review the pass commit.
+
+   After that pass commits, round `k + 1` reviews it, and its Decide sets the final status with
+   these steps: complete with nothing serious → step 2 pushes and this step gives `clean`; an
+   incomplete review → `stopped` if the security dimension did not run (remote mode, step 2),
+   otherwise step 2 holds the push and step 3 gives `needs-human`; a complete review
+   with a new critical or important finding → step 2 holds the push and step 5 or 6 ends the
+   run (`cap-reached` when `k + 1` is the cap, otherwise `not-converging`, since round `k`
+   had 0). The branch cannot fire again. When
+   it does not fire, the minors are reported as left, with the reason in the summary.
+5. **Round cap reached** (`k == {MAX_ROUNDS}`) → `cap-reached`.
+6. **Not converging** (`k > 1` and this round's addressable count is not lower than the previous
    round's) → `not-converging`. Fixes are producing as many problems as they remove, or the
    panel keeps re-filing what was declined; another round spends a full review to learn the
    same thing.
@@ -336,7 +370,7 @@ Work through these in order. The first that applies ends the loop with the statu
 
 ### Selection — what counts as addressable
 
-Only findings at `critical` or `important` that survived verification, and of those only:
+**Addressable** means findings at `critical` or `important` that survived verification, and of those only:
 
 | Path | Addressable |
 |---|---|
@@ -347,12 +381,31 @@ On the classic path quality-guard is told to check the critical findings (Step 4
 Skeptic challenge) and there is no second opinion, so an `important` finding there has been
 seen by one reviewer only. It is reported, not fixed.
 
-Never addressable, and reported in the summary as such: `minor`; `[UNVERIFIED]` (including
+Never addressable, and reported in the summary as such: `minor` (the minor selection
+below is a separate list and is not addressable either); `[UNVERIFIED]` (including
 every finding when `panelIntegrity.complete` is false); `contested` (the second opinion said
 `does-not-hold`, and with no reader in the loop the tie goes to not editing); `dropped`; and
 anything this loop already **declined** in an earlier round at the same file within a few
 lines for the same defect — re-filing it does not make it more true, and re-attempting it is
 how a loop oscillates.
+
+### Minor selection (with `--auto-fix-minor`)
+
+A separate list, read only by the minors-only pass that A.2 step 4.4 starts. It never counts
+as addressable, so stop rules 4 and 6, the status table and the summary columns ignore it.
+
+| Path | Minor selection |
+|---|---|
+| Orchestrated | `severity` is `minor`, `verified: true`, not in `dropped`, and not declined earlier at the same place for the same defect |
+| Classic | none |
+
+With the flag, the classic path selects no minors, because it has no `verified` field; the
+summary says `Minor pass: not run (classic path)`. An incomplete panel sets every finding
+`verified: false`, so the selection is empty there with no extra rule. The pass fixes the
+minors from this round's own review, which covered the current HEAD.
+
+A minors-only pass applies, checks scope and commits exactly as below; nothing in it is
+relaxed for minors. A minor that needs a file outside the diff is `out-of-scope`.
 
 ### Applying — sequentially, by the lead
 
@@ -389,8 +442,10 @@ Every path listed must be one this step edited, and every one of those must be i
 loop (`stopped`); leave the working tree as it is and name the paths.
 Nothing is reverted on the user's behalf.
 
-If nothing was edited (every addressable finding `declined`, `stale` or `out-of-scope`) →
-`needs-human`. There is nothing for another round to review.
+If a serious fix step edited nothing (every addressable finding `declined`, `stale` or
+`out-of-scope`) → `needs-human`. There is nothing for another round to review. A minors-only
+pass that edits nothing ends with the `clean` step 4.4 already decided, with no commit and no
+extra round.
 
 Otherwise stage the edits, then commit — separate calls, verb first, so the credential scan
 runs. `git add -u` stages modifications and deletions of tracked files, never untracked
@@ -442,6 +497,9 @@ has covered it, and that review is clean enough to publish (A.2 step 4.2).
 | `not-converging` | A round found no fewer addressable findings than the one before |
 | `stopped` | A safety rule fired: gate regressed or `gate_run_all` exited 2 (its message is the reason), security review did not run on the HEAD to push, push rejected, credential scan blocked the commit, or an edit landed outside scope |
 
+With `--auto-fix-minor`, minor findings left unfixed never change the status by themselves.
+When a minors-only pass committed, the status is the one the review of that commit gave.
+
 Print the full Step 5 review of the final round first, then this summary:
 
 ```text
@@ -458,6 +516,10 @@ Round  Head     Path          Addressable  Fixed  Declined  Pushed
 Left for you:
   {id} {file}:{line} — {contested | unverified | declined: reason | stale | out-of-scope: needs {file}}
   Minor findings: {n} (see the final report)
+{only with --auto-fix-minor, one of:}
+  Minor pass: round {k}, {fixed} fixed, {declined} declined/stale/out-of-scope; reviewed in round {k1}, which set the status
+  Minor pass: round {k}, nothing edited ({declined} declined/stale/out-of-scope); no commit
+  Minor pass: not run ({cap | classic path | none verified | run ended {status}})
 
 Unpushed commits: {n}{remote and n > 0: " — review them, then push yourself"}
 Reports: {one path per round}
@@ -475,3 +537,117 @@ Then:
 The loop's working state is the conversation ledger; the per-round reports on disk are the
 durable record. A loop interrupted mid-run is restarted with a fresh `/pr-review --auto-fix`
 from the new HEAD — A.1 runs again, and the commits already made are simply part of the diff.
+
+---
+
+## A.5 Chain end (`--chain` only)
+
+Applies only when Step 1 parsed `--chain <id>`: this run is the review step of the delivery
+chain, started by `/implement`'s Chain hop (CL-160). Without the flag nothing here runs, and
+the command ends where A.4 says. The loop itself is unchanged: no rule above is relaxed, the
+gate questions are asked as always, and the chain never merges, never posts a review, never
+force-pushes and never sets a bypass.
+
+**Resolve the chain state first** — in Step 1, before 3R.1 or A.1 can enter a worktree, because
+inside the PR worktree the project configuration is stripped and the work directory would
+resolve somewhere else. `{chain_id}` is the `--chain` value Step 1 checked; `{PR_NUMBER}` is the
+PR number:
+
+```bash
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/resolve-config.sh" ]; then
+  source "${CLAUDE_PLUGIN_ROOT}/shared/resolve-config.sh"
+else
+  source "$HOME/.claude/shared/resolve-config.sh"
+fi
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+# The helper checks both values' shape and that the state names this PR.
+bash "$CHAIN" --op attach --work-dir "$(resolve_artifact work work)" --id '{chain_id}' --pr '{PR_NUMBER}'
+```
+
+`CHAIN_OK=no` → stop before reviewing: the state does not describe this PR, so nothing is
+recorded against it. Say that the chain ended here unrecorded and that `/resume-work {chain_id}`
+runs this step again. Keep the printed `CHAIN_STATE` for the rest of the run.
+
+**Record the step's end.** After the A.4 summary — and after Step 5.6 when A.1 entered a
+worktree — record the result. Every value is typed; none is review text:
+
+- `{chain_result}`: the A.4 status.
+- `{chain_verdict}`: the final round's remote recommendation — `approve`, `request_changes` or
+  `needs_discussion`.
+- `{chain_sha}`: the final round's `REVIEWED_HEAD`, all 40 characters.
+- `{chain_rounds}`, `{chain_left}`, `{chain_minor}`, `{chain_contested}`, `{chain_unpushed}`: counts from the summary — rounds
+  run, entries under "Left for you", minor findings, contested findings, unpushed commits.
+- `{chain_unpushed_at}`: `worktree` when Step 5.6 kept the PR worktree, otherwise `checkout`.
+
+Leave out any `--set` whose value this run does not have (no final verdict, no full sha): a
+missing field is shown as unknown, while a refused call would leave the step unrecorded.
+
+If the run ends any earlier way after Step 1 — **Cancel review** at the gate question, or a stop
+in A.1 — record `--result stopped` with no `--set` fields instead, then go straight to the report.
+
+```bash
+CHAIN_STATE="<CHAIN_STATE printed above>"
+[ -n "$CHAIN_STATE" ] && [ -f "$CHAIN_STATE" ] || { echo "ERROR: no chain state" >&2; exit 1; }
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op mark-ended --state "$CHAIN_STATE" --step pr_review --result '{chain_result}' \
+  --set 'verdict={chain_verdict}' --set 'reviewed_sha={chain_sha}' --set 'rounds={chain_rounds}' \
+  --set 'left_for_you={chain_left}' --set 'minor={chain_minor}' --set 'contested={chain_contested}' \
+  --set 'unpushed={chain_unpushed}' --set 'unpushed_at={chain_unpushed_at}'
+```
+
+**Decide the next hop** from saved state:
+
+```bash
+CHAIN_STATE="<CHAIN_STATE printed above>"
+[ -n "$CHAIN_STATE" ] && [ -f "$CHAIN_STATE" ] || { echo "ERROR: no chain state" >&2; exit 1; }
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op decide --state "$CHAIN_STATE" --step pr_review
+```
+
+Act on the printed `ACTION`:
+
+- `go` → CI watching was opted in and the review ended clean. Mark it started, then hand off;
+  `{pr}` is the printed `PR`. This is a tail call: nothing here runs after it.
+
+  ```bash
+CHAIN_STATE="<CHAIN_STATE printed above>"
+[ -n "$CHAIN_STATE" ] && [ -f "$CHAIN_STATE" ] || { echo "ERROR: no chain state" >&2; exit 1; }
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op mark-started --state "$CHAIN_STATE" --step monitor_pr
+  ```
+
+  ```
+  Skill(skill: "monitor-pr", args: "{pr} --chain {chain_id}")
+  ```
+- `ask` → use AskUserQuestion: "Review of PR #{pr} ended clean. Watch CI with /monitor-pr now?"
+  with **Watch CI** and **Stop here**. When `REASONS` has `auto_approve_changed`, say that the
+  approval choice no longer matches the one recorded at the start. **Watch CI** → as `go`.
+  **Stop here** → the report below.
+- `end`, `stop` or `none` → print the chain's final report, show it as printed, and stop:
+
+```bash
+CHAIN_STATE="<CHAIN_STATE printed above>"
+[ -n "$CHAIN_STATE" ] && [ -f "$CHAIN_STATE" ] || { echo "ERROR: no chain state" >&2; exit 1; }
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op report --state "$CHAIN_STATE"
+```

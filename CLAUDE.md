@@ -56,7 +56,7 @@ The following operations **MUST** use their designated agents, except where a su
   ```bash
   bash "${CLAUDE_PLUGIN_ROOT}/hooks/record-audit.sh"
   ```
-  The confirmation invalidates whenever HEAD or branch changes.
+  The confirmation invalidates whenever HEAD or branch changes. A run whose coverage line starts with `No change set provided` audited only what its prompt named, not the change; never record it.
 
 **Bypass** (logged to stderr, use only with an explicit reason):
 - `SECURITY_AUDITOR_BYPASS=1 git push …` — skip only the audit state check. Branch protection and credential scan still run.
@@ -119,8 +119,10 @@ Prompt: Document the {feature/component} including: {details}
 Before every commit in the implementation pipeline, run the `security-auditor` agent via the **Task tool with `subagent_type: "security-auditor"`**.
 ```
 Use Task tool with subagent_type: "security-auditor"
-Prompt: Scan staged changes for PII and sensitive data exposure
+Prompt: Scan these staged changes for PII and sensitive data exposure.
+Diff: {output of git diff --cached}
 ```
+The agent has no Bash, so it audits only the diff you paste in.
 
 ### Available Agents
 
@@ -132,7 +134,7 @@ Prompt: Scan staged changes for PII and sensitive data exposure
 | `business-analyst` | Requirements analysis | Understanding features, consolidating findings |
 | `archaeologist` | Legacy code analysis | Deep dive into specific code modules |
 | `data-modeler` | Database schema analysis | When feature involves DB changes |
-| `integration-analyst` | External API analysis + implementation | Requirements: API mapping; Implementation: API clients |
+| `integration-analyst` | External API analysis | Requirements: API mapping, contracts, resilience |
 | `security-requirements` | Security/compliance needs | Early identification of security requirements |
 | `aws-architect` | Cloud architecture | When feature involves AWS/cloud resources |
 | `product-expert` | Product knowledge base | When feature involves product-specific patterns or integrations |

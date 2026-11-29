@@ -4,7 +4,7 @@ model: claude-sonnet-5-5
 category: code-quality
 userInvocable: true
 description: Monitor an open pull request — watch CI, investigate and fix failing workflows, address new review comments, and loop until the PR is approved, merged, or the iteration limit is reached.
-argument-hint: "[pr-number]"
+argument-hint: "[pr-number] [--chain <id>]"
 allowed-tools: "Read, Write, Edit, Glob, Grep, Bash, Task, AskUserQuestion"
 ---
 
@@ -43,6 +43,32 @@ Parse `$ARGUMENTS`:
 
 - **If a number is provided** (e.g., `130`) — use it directly
 - **Otherwise** — detect the PR for the current branch
+- **`--chain <id>`** — this run is the CI step of the delivery chain (CL-160), started by
+  `/pr-review --auto-fix --chain`. It needs a PR number, and `<id>` must match
+  `^[A-Z]+-[0-9]+-[a-z0-9-]+$`; otherwise stop and say so, never substituting a value that
+  fails the check. See **Chain run** under Step 4. Without the flag nothing about this skill
+  changes, and with it every question below is still asked.
+
+**Chain run (`--chain`):** resolve the chain state now, before anything else. `{chain_id}` is the
+checked `--chain` value and `{PR_NUMBER}` the PR number:
+
+```bash
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/resolve-config.sh" ]; then
+  source "${CLAUDE_PLUGIN_ROOT}/shared/resolve-config.sh"
+else
+  source "$HOME/.claude/shared/resolve-config.sh"
+fi
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+# The helper checks both values' shape and that the state names this PR.
+bash "$CHAIN" --op attach --work-dir "$(resolve_artifact work work)" --id '{chain_id}' --pr '{PR_NUMBER}'
+```
+
+`CHAIN_OK=no` → stop before monitoring: the state does not describe this PR. Say that the chain
+ended here unrecorded and that `/resume-work {chain_id}` runs this step again.
 
 ### Detect PR
 
@@ -1245,6 +1271,43 @@ rather than the ledger, and the ledger seed still applies on top because it
 runs outside the `[ ! -f ]` branch. Stale run/log files are simply
 overwritten or ignored. Nothing is lost on an early exit; it is only
 recorded in a different place.
+
+---
+
+### Chain run (`--chain` only)
+
+After the report above and its cleanup, record how the watch ended and print the chain's final
+report. Every value is typed. `{chain_result}` is the Step 4 status with spaces as underscores
+(`ready to merge` → `ready_to_merge`), or `gh_failed` when a failed `gh` call ended the run.
+When Step 1 stops because the PR is not open, record `merged` or `closed` here before
+stopping. `{chain_sha}` is the
+last `HEAD_SHA`, all 40 characters; leave out that `--set` when none was read.
+
+```bash
+CHAIN_STATE="<CHAIN_STATE printed above>"
+[ -n "$CHAIN_STATE" ] && [ -f "$CHAIN_STATE" ] || { echo "ERROR: no chain state" >&2; exit 1; }
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op mark-ended --state "$CHAIN_STATE" --step monitor_pr --result '{chain_result}' \
+  --set 'final_sha={chain_sha}'
+```
+
+```bash
+CHAIN_STATE="<CHAIN_STATE printed above>"
+[ -n "$CHAIN_STATE" ] && [ -f "$CHAIN_STATE" ] || { echo "ERROR: no chain state" >&2; exit 1; }
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op report --state "$CHAIN_STATE"
+```
+
+Show the report as printed. The chain ends here: this skill never merges, never posts a
+review, and pushes its fix commits only through the audit-gated push in Step 3.
 
 ---
 

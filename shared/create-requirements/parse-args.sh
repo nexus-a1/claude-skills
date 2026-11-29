@@ -26,6 +26,9 @@
 #   --help                    print usage and stop (beats every error)
 #   --light                   lightweight mode
 #   --review-plan             review the written plan, fix and re-review (Stage 4.8.10)
+#   --implement               hand off to /implement once the documents are written (Stage 4.12)
+#   --auto-approve            with --implement: skip the approval question on a clean run
+#   --monitor                 with --implement: watch CI as the chain's last step
 #   --no-ticket               draft session, no ticket yet
 #   --ticket <KEY>            the ticket, any case, stored uppercase
 #   --from-brainstorm [slug]  seed from a brainstorm (bare flag = picker)
@@ -38,7 +41,8 @@
 # Output (stdout, one JSON object):
 #   {"ok":true,"help":true}                                       exit 0
 #   {"ok":true,"help":false,"ticket":"PROJ-1"|null,"no_ticket":bool,
-#    "light":bool,"review_plan":bool,"from_brainstorm":"slug"|""|null,
+#    "light":bool,"review_plan":bool,"implement":bool,"auto_approve":bool,"monitor":bool,
+#    "from_brainstorm":"slug"|""|null,
 #    "from_meeting":"ref"|""|null,"reconcile":bool,
 #    "description":"..."}                                          exit 0
 #   {"ok":false,"error":"..."}                                     exit 20
@@ -106,6 +110,14 @@ description, so option words inside a description do nothing):
                             (architect + quality-guard), fix what the review
                             finds and review again, at most 2 fix rounds.
                             Asks you only if it cannot reach a sound verdict.
+  --implement               Once the documents are written, ask you to approve
+                            them, then hand off to /implement. Needs a ticket:
+                            cannot be combined with --no-ticket.
+  --auto-approve            Only with --implement: skip the approval question
+                            when the run ended clean. A run with anything
+                            flagged still asks.
+  --monitor                 Only with --implement: after the review-and-fix
+                            step ends clean, watch CI with /monitor-pr.
   --from-brainstorm [slug]  Seed from a saved brainstorm. Without a slug, pick one.
   --from-meeting [ref]      Seed from a wrapped meeting. Without a ref, pick one.
                             The word after either flag is its slug, so to get
@@ -125,7 +137,8 @@ Reconcile:
 A run writes, under <work dir>/<TICKET>-<slug>/: state.json, context/,
 spec.md, plan.md, tasks.md and <TICKET>-<slug>-JIRA_TICKET.md. It creates
 and pushes branch feature/<TICKET>-<slug> (not for --no-ticket). It never
-implements anything; run /implement next.
+implements anything itself; run /implement next, or pass --implement to be
+handed off to it.
 USAGE
 }
 
@@ -143,7 +156,7 @@ _parse() {
     || _die "$input/arguments is missing"
   text="$(cat "$input/arguments")" || _die "could not read $input/arguments"
 
-  local help=false light=false review_plan=false no_ticket=false ticket="" ticket_seen=false
+  local help=false light=false review_plan=false implement=false auto_approve=false monitor=false no_ticket=false ticket="" ticket_seen=false
   local from_brainstorm="" from_meeting="" fb_given=false fm_given=false err=""
   rest="$text"
   # Each step: drop leading whitespace, take one token, consume it if it is an
@@ -168,6 +181,9 @@ _parse() {
       --help) help=true; _take ;;
       --light) light=true; _take ;;
       --review-plan) review_plan=true; _take ;;
+      --implement) implement=true; _take ;;
+      --auto-approve) auto_approve=true; _take ;;
+      --monitor) monitor=true; _take ;;
       --no-ticket) no_ticket=true; _take ;;
       --ticket)
         if [ "$ticket_seen" = true ]; then
@@ -209,6 +225,16 @@ _parse() {
   if [ -z "$err" ] && [ "$ticket_seen" = true ] && [ "$no_ticket" = true ]; then
     err="--ticket and --no-ticket cannot be combined"
   fi
+  # A draft has no ticket and no branch, so there is nothing to implement on.
+  if [ -z "$err" ] && [ "$implement" = true ] && [ "$no_ticket" = true ]; then
+    err="--implement and --no-ticket cannot be combined: a draft has no branch to implement on"
+  fi
+  if [ -z "$err" ] && [ "$auto_approve" = true ] && [ "$implement" = false ]; then
+    err="--auto-approve only applies with --implement"
+  fi
+  if [ -z "$err" ] && [ "$monitor" = true ] && [ "$implement" = false ]; then
+    err="--monitor only applies with --implement"
+  fi
   if [ -n "$err" ]; then
     jq -nc --arg e "$err" '{ok: false, error: $e}'
     return "$EX_USER"
@@ -236,6 +262,8 @@ _parse() {
     --argjson no_ticket "$no_ticket" \
     --argjson light "$light" \
     --argjson review_plan "$review_plan" \
+    --argjson implement "$implement" --argjson auto_approve "$auto_approve" \
+    --argjson monitor "$monitor" \
     --arg fb "$from_brainstorm" --argjson fb_given "$fb_given" \
     --arg fm "$from_meeting" --argjson fm_given "$fm_given" \
     --argjson reconcile "$reconcile" \
@@ -243,6 +271,7 @@ _parse() {
     '{ok: true, help: false,
       ticket: (if $ticket == "" then null else $ticket end),
       no_ticket: $no_ticket, light: $light, review_plan: $review_plan,
+      implement: $implement, auto_approve: $auto_approve, monitor: $monitor,
       from_brainstorm: (if $fb_given then $fb else null end),
       from_meeting: (if $fm_given then $fm else null end),
       reconcile: $reconcile,

@@ -32,7 +32,8 @@ A structured security requirements document:
 | Data Type | Classification | Required Controls |
 |-----------|---------------|-------------------|
 | Passwords | Critical | Hash with bcrypt/argon2, never log, never return in API |
-| Payment card (PAN, CVV) | Critical (PCI-DSS) | Encrypt at rest (AES-256), mask in logs, tokenize |
+| Payment card number (PAN) | Critical (PCI-DSS) | Encrypt at rest (AES-256) or tokenize, mask in logs |
+| Card security code (CVV/CVC) | Critical (PCI-DSS) | Never store after authorization, not even encrypted; never log |
 | SSN / Tax ID | Critical (PII) | Encrypt at rest, strict access control, audit logging |
 | Email / Phone | Sensitive (PII) | Access control, consent tracking, GDPR right to erasure |
 | Names / Addresses | Sensitive (PII) | Access control, data minimization |
@@ -85,7 +86,7 @@ A structured security requirements document:
 | Authorization | User ID, resource, action, decision | Session details |
 | Data access | Who accessed sensitive data, when | The sensitive data itself |
 | Data modification | Who changed what, old/new summary | Full PII values |
-| Admin actions | All admin operations with context | N/A — log everything |
+| Admin actions | All admin operations with context | Secrets, credentials, full PII values |
 
 Retention: Define retention period (e.g., 90 days standard, 1 year for compliance).
 

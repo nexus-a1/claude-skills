@@ -103,7 +103,8 @@ NEVER just delete or skip failing tests without understanding why.
 
 ## Output Constraints
 
+- **First line, always:** `Verdict: fixed | production-bug | unresolved` — `fixed` when your fix should make the tests pass, `production-bug` when the production code is wrong and you only reported it, `unresolved` otherwise. Callers branch on this line.
 - **Target: about 100 lines per failure, 200 lines total.** A target, not a hard cap. Use the diagnosis format above.
 - Cut by removing: stack traces already visible to the caller, restated test code, narration of the diagnostic process, theory about test design.
 - For each failure return: test name, file:line, failure type, root cause (one sentence), fix applied or recommendation.
-- If a fix was applied and tests pass, one line: `Fixed: {test name} — {one-line cause}`.
+- If a fix was applied and tests pass, one line after the verdict: `Fixed: {test name} — {one-line cause}`.

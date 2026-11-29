@@ -70,8 +70,8 @@ When running verification agents in parallel (Phase 6), agents MUST NOT write to
 - **quality-guard**: Writes only to its own scoped output (returned via Task result)
 - **Source code fixes**: Only the lead applies fixes (Phase 5), sequentially, never in parallel
 - **The orchestrated 6.3 script**: writes nothing itself — it has no filesystem and no shell —
-  and dispatches no agent whose role is to write. `quality-guard` and `code-reviewer` do hold
-  unscoped `Bash` in their own definitions, so the precise claim is that no dispatched agent can
+  and dispatches no agent whose role is to write. `quality-guard` does hold
+  unscoped `Bash` in its own definition, so the precise claim is that no dispatched agent can
   write or edit a file, and any `git` verb one reached for still meets `git-mutation-guard.sh`;
   subagent tool calls go through the same PreToolUse hooks as the main loop.
   `tests/troubleshoot/01-workflow-script.test` pins the roster and its tool grants
@@ -532,6 +532,8 @@ Run verification agents in parallel:
 
 Task 1: subagent_type: "security-auditor"
 Prompt: Quick security audit of {endpoint/component} after {change description}.
+Changed files: {files the fix touched}
+Fix diff: {git_diff}
 Check for: injection risks, auth bypass, data exposure from the fix.
 
 Task 2: subagent_type: "quality-guard"
@@ -562,6 +564,8 @@ TeamCreate(team_name="troubleshoot-verify")
 TaskCreate: "Security audit of fix" (T1)
   description: |
     Security audit of the fix diff.
+    Changed files: {files the fix touched}
+    Fix diff: {git diff of the fix}
     Report to the lead: when done, SendMessage your full final report to the lead only
     (you have no Write tool, so the lead records it).
 TaskCreate: "Challenge the fix" (T2) — depends on T1
@@ -629,7 +633,7 @@ EOF
 )"
 ```
 
-If pushing, record the security-auditor confirmation first, after a clean scan:
+If pushing, record the security-auditor confirmation first, after a clean scan. Never record a scan whose coverage line starts with `No change set provided`: it did not audit the fix.
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/hooks/record-audit.sh"

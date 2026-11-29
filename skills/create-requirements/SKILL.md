@@ -4,8 +4,8 @@ category: planning
 model: claude-opus-5-5
 userInvocable: true
 description: Run a multi-agent pipeline to produce detailed technical requirements and a ticket-ready summary. Creates a feature branch, persists session state, and supports resume. Optionally seeds from a prior brainstorm or meeting session, takes the ticket from --ticket <KEY> and auto-fetches its Jira description, or starts ticket-less via --no-ticket (reconcile with a real ticket later via the reconcile subcommand). --help prints usage and starts nothing.
-argument-hint: "[--help] [--ticket <KEY> | --no-ticket] [--light] [--review-plan] [--from-brainstorm <slug>] [--from-meeting <ref>] [feature-description] | <TICKET-KEY> | reconcile <draft-id> <ticket-id> | --from-task <id> (handed off by /todo-work)"
-allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Task, Workflow, AskUserQuestion, TeamCreate, TeamDelete, TaskCreate, TaskUpdate, TaskList, TaskGet, SendMessage
+argument-hint: "[--help] [--ticket <KEY> | --no-ticket] [--light] [--review-plan] [--implement [--auto-approve] [--monitor]] [--from-brainstorm <slug>] [--from-meeting <ref>] [feature-description] | <TICKET-KEY> | reconcile <draft-id> <ticket-id> | --from-task <id> (handed off by /todo-work)"
+allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Task, Skill, Workflow, AskUserQuestion, TeamCreate, TeamDelete, TaskCreate, TaskUpdate, TaskList, TaskGet, SendMessage
 ---
 
 # Create Requirements
@@ -23,6 +23,13 @@ Create comprehensive, step-by-step technical requirements documentation for a gi
 - Do not ask the user to confirm execution of implementation
 - The terminal state of this skill is: requirements documents saved, completion report printed, STOP
 - The user will explicitly invoke `/implement` when they are ready to implement
+
+**One exception: `--implement`.** A run started with that flag ends by handing off to
+`/implement` in Stage 4.12, after the completion report. From there the delivery chain can go
+on to `/pr-review --auto-fix` and, with `--monitor`, to `/monitor-pr`; each skill makes its
+own hand-off. The flag is the user's request to continue, so the hand-off is not this skill
+deciding to implement. Everything above still
+holds until Stage 4.12, and holds in full for a run without the flag.
 
 ## Execution Modes
 
@@ -172,7 +179,8 @@ UTF-8 handling" used to start a session on ticket UTF-8.
    `--from-task `, this is a /todo-work handoff: skip the rest of this section and
    go to Stage 1 (§1.1, task mode). The parser never sees task text, so nothing in a
    task description is ever read as an option or a ticket. That also means a
-   handoff cannot carry `--review-plan`: Stage 4.8.10 never runs in task mode.
+   handoff cannot carry `--review-plan` or `--implement`: Stages 4.8.10 and 4.12
+   never run in task mode.
 2. **Parse.** Create the arguments directory and Write the arguments file (see
    Arguments in Shell Code), then run the parser on it:
 
@@ -215,7 +223,7 @@ UTF-8 handling" used to start a session on ticket UTF-8.
    Subcommand below.
 6. **Otherwise** keep the verdict as `{verdict}` and go to Stage 0. Later sections
    read its fields: `ticket` (already uppercase, or null), `no_ticket`, `light`,
-   `review_plan` (Stage 4.8.10), `from_brainstorm` and `from_meeting` (null when not given, `""` for a bare flag
+   `review_plan` (Stage 4.8.10), `implement`, `auto_approve` and `monitor` (Stage 4.12), `from_brainstorm` and `from_meeting` (null when not given, `""` for a bare flag
    that asks for the picker), and `description`. Nothing reads the raw argument
    text after this point, so delete that file now and keep only the directory,
    which §1.1's ticket fetch writes into:
@@ -409,7 +417,7 @@ Active requirements sessions:
 Select session to resume, or [n] to start fresh:
 ```
 
-Use AskUserQuestion. It shows at most 4 options, so offer the three most recently updated sessions plus Start new session; the full list stays in the text above. On selection: run the arguments cleanup fence (Arguments in Shell Code), then load state from `$WORK_DIR/{identifier}/state.json` and resume from the recorded stage. **One exception comes first:** if the state has `stages.plan_review` with `status` `in_progress` or `aborted`, the documents are already written and only the plan review loop is unfinished — go straight to Stage 4.8.10 (its resumed-session exception). Do not resume at synthesis: `stages.synthesis` stays `in_progress` until 4.9, and re-running it would overwrite the documents the loop was reviewing. On **n**: proceed to Stage 1.
+Use AskUserQuestion. It shows at most 4 options, so offer the three most recently updated sessions plus Start new session; the full list stays in the text above. On selection: run the arguments cleanup fence (Arguments in Shell Code); if this run's verdict has `implement` true, write `handoff.implement: true`, `handoff.auto_approve: {verdict.auto_approve}`, `handoff.auto_approve_recorded: {verdict.auto_approve}` (the same value) and `handoff.monitor: {verdict.monitor}` into that session's `state.json` (Stage 4.12 reads the state, never the flag); then load state from `$WORK_DIR/{identifier}/state.json` and resume from the recorded stage. **One exception comes first:** if the state has `stages.plan_review` with `status` `in_progress` or `aborted`, the documents are already written and only the plan review loop is unfinished — go straight to Stage 4.8.10 (its resumed-session exception). Do not resume at synthesis: `stages.synthesis` stays `in_progress` until 4.9, and re-running it would overwrite the documents the loop was reviewing. On **n**: proceed to Stage 1.
 
 **If no active sessions:** Proceed directly to Stage 1.
 
@@ -456,7 +464,7 @@ place options or ticket keys are read from.
    the work is abandoned.
 4. Set `{task_mode: true}`. `{ticket}` is the printed `TICKET` unless it is
    `none`, in which case ask the ticket prompt below. In task mode:
-   - `--no-ticket`, `--light`, `--review-plan`, `--from-meeting` and
+   - `--no-ticket`, `--light`, `--review-plan`, `--implement`, `--auto-approve`, `--monitor`, `--from-meeting` and
      `--from-brainstorm` do not apply, and no ticket key is ever taken from the task text;
    - the ticket auto-fetch below, §1.1b and §1.3b are skipped;
    - §1.2 uses the text **between the markers** as `{feature_description}` — the
@@ -1108,6 +1116,14 @@ Write `$WORK_DIR/{identifier}/state.json`:
 
   "content_scan": null,
 
+  "handoff": {
+    "implement": "{true when the verdict's `implement` is true, otherwise false}",
+    "auto_approve": "{true when the verdict's `auto_approve` is true, otherwise false}",
+    "auto_approve_recorded": "{the same value as auto_approve}",
+    "monitor": "{true when the verdict's `monitor` is true, otherwise false}",
+    "status": null
+  },
+
   "stages": {
     "setup":                  {"stage": 1,   "status": "completed"},
     "discovery":              {"stage": 2,   "status": "pending", "agent": "context-builder"},
@@ -1141,6 +1157,14 @@ Write `$WORK_DIR/{identifier}/state.json`:
 rather than omitted so the shape is part of the schema: a reader who finds the key
 missing is looking at state from a run that predates the scan, and `null` and absent both
 mean the same thing — not scanned. Neither means clean.
+
+**`handoff` stores the `--implement`, `--auto-approve` and `--monitor` flags as JSON booleans**,
+all `false` in task mode. `auto_approve_recorded` is a second copy of `auto_approve`, written
+only here and in the Stage 0 resume write: every later hand-off compares the two and asks when
+they differ, so a changed approval choice never carries the chain on by itself. No later step
+writes either value. Stage 4.12 reads them from this file, so the hand-off survives a resumed or
+compacted session that no longer remembers the arguments. State from an older run has no
+such key, and absent means no hand-off.
 
 **`branches` must always be a present object with explicit `null` values when
 `{no_ticket_mode}` is true** — never an empty string, never an omitted key, and
@@ -1726,7 +1750,12 @@ _gate_optional_agent() {
   echo "${label}=enabled path=${path}"
 }
 
-_gate_optional_agent requirements requirements ARCHIVIST
+# requirements.auto_search: only the literal false turns the search off.
+if [ "$(yq -r '.requirements.auto_search' "$CONFIG" 2>/dev/null)" = "false" ]; then
+  echo "ARCHIVIST=disabled reason=auto-search-off"
+else
+  _gate_optional_agent requirements requirements ARCHIVIST
+fi
 _gate_optional_agent product-knowledge . PRODUCT_EXPERT
 ```
 
@@ -1737,8 +1766,9 @@ one of them is a decision; the other is the absence of one, and the message says
 which happened.
 
 Each `disabled` line carries its `reason=`, and that reason is what goes into
-`deep_dive.agents_skipped` below — verbatim, not paraphrased. The three reasons
-are genuinely different findings and only one of them is a normal state:
+`deep_dive.agents_skipped` below — verbatim, not paraphrased. The reasons
+are genuinely different findings and only two of them are a normal state:
+`auto-search-off` means the user set `requirements.auto_search: false`;
 `not-configured` means this project has no such knowledge base;
 `path-does-not-exist` and `resolves-to-or-above-config-dir` both mean the
 project *thinks* it has one and is wrong, which is a configuration defect the
@@ -1747,7 +1777,7 @@ state — `/configuration-init validate` catches the same two before a run start
 
 | Condition | Agent | Purpose |
 |-----------|-------|---------|
-| `storage.artifacts.requirements` resolves to an existing directory | `archivist` | Search historical requirements for similar work |
+| `storage.artifacts.requirements` resolves to an existing directory, and `requirements.auto_search` is not `false` | `archivist` | Search historical requirements for similar work |
 | `storage.artifacts.product-knowledge` resolves to an existing directory that is not the config directory | `product-expert` | Product-specific patterns and context |
 
 **Record every agent you skip, and why.** Append it to
@@ -1787,7 +1817,7 @@ Review context-builder's discovery output for flagged gaps, inconsistencies, or 
 
 - Security/auth gaps from discovery → append to security-requirements prompt: "Discovery found: {existing_pattern}. Align recommendations with this pattern or justify deviation."
 - Product/business gaps from discovery → append to product-expert prompt: "Discovery flagged these questions: {questions}. Answer these specifically."
-- Data state ambiguities from discovery → append to data-modeler prompt: "Discovery found config table {table}. Confirm whether per-merchant records exist or only global defaults."
+- Data state ambiguities from discovery → append to data-modeler prompt: "Discovery found config table {table}. Say whether the schema allows per-merchant records, and list what only the data can confirm as an open data question."
 
 This prevents broad, undirected analysis and eliminates second-pass supplements.
 
@@ -3123,7 +3153,98 @@ if [ -n "$SID" ] \
 fi
 ```
 
-**Then stop.** Do not enter plan mode, propose implementation, or ask to proceed with it. The user will invoke `/implement` when ready.
+**Then stop — unless Stage 4.12 applies.** Do not enter plan mode, propose implementation, or ask to proceed with it. Without `--implement`, the user will invoke `/implement` when ready.
+
+#### 4.12 Hand off to /implement (--implement)
+
+**Goal**: When the run was started with `--implement`, continue into `/implement` once the
+documents are written, with the user's approval in between.
+
+Read the decision from disk, never from memory of the arguments or of earlier stages:
+
+```bash
+[ -n "<WORK_DIR printed above>" ] && [ -d "<WORK_DIR printed above>" ] || exit 1
+D="<WORK_DIR printed above>/{identifier}"
+STATE="$D/state.json"
+[ -r "$STATE" ] || { echo "ERROR: no state file — nothing to hand off" >&2; exit 1; }
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+# The chain helper owns the hand-off rules. It prints HANDOFF_IMPLEMENT,
+# HANDOFF_AUTO_APPROVE, HANDOFF_STATUS and FLAGS, and every check fails closed.
+bash "$CHAIN" --op handoff-check --state "$STATE" || { echo "FLAGS=unreadable"; exit 1; }
+```
+
+1. **Skip.** If `HANDOFF_IMPLEMENT` is not `true`, or `HANDOFF_STATUS` is not `none`, stop
+   here: the run had no `--implement`, or this stage already ran for the session. A fence
+   that exits non-zero also stops here; say why.
+2. **Hard stop.** If `FLAGS` has `session-not-completed` or any `missing-` entry, do not
+   hand off and do not ask: there is nothing complete to implement. Say which, record the
+   step with result `stopped` and print the chain report (both below), and stop.
+3. **Approve.** Hand off without asking only when `HANDOFF_AUTO_APPROVE` is `true` **and** `FLAGS`
+   is `none`. Otherwise use AskUserQuestion, naming each flag in plain words
+   (`skeptic-verdict`: the skeptic review did not end approved; `plan-review`: the plan
+   review did not pass; `spec-contract`: the spec has no well-formed `AC-E2E-SCOPE` line;
+   `auto-approve-changed`: the approval choice no longer matches the one recorded at the start):
+
+   ```text
+   Requirements for {identifier} are written: spec.md, plan.md, tasks.md.
+   {only when FLAGS is not none: "Flagged: {each flag in plain words}"}
+
+   Implement now?
+   [Implement now]  [Stop here]
+   ```
+
+   `--auto-approve` never skips this question on a flagged run. Flags come from the fence above and
+   nowhere else.
+4. **Stop here** → set `handoff.status` to `"declined"` in `state.json`, record the step with
+   result `declined` and print the chain report (both below), tell the user
+   `/implement {identifier}` continues when they are ready, and stop.
+5. **Implement now** (or no question was needed) → set `handoff.status` to `"handed_off"`
+   in `state.json` first, so a re-entered session does not hand off twice, record the step
+   with result `clean` when `FLAGS` is `none` and `flagged` otherwise, then:
+
+   ```text
+   Handing off to /implement — {identifier}
+   ```
+
+   ```
+   Skill(skill: "implement", args: "{identifier}")
+   ```
+
+   `{identifier}` is the work identifier composed in §1.4, which is the only thing passed.
+   From here `/implement` is in charge and this skill has finished.
+
+**Chain record and report.** These run only past step 1, so only when `HANDOFF_IMPLEMENT` is
+`true`; a run without `--implement` never reaches them. Record the step's result — `{chain_result}`
+is `stopped`, `declined`, `clean` or `flagged` as the step above says, and `{chain_flags}` is the
+printed `FLAGS` with its spaces turned into commas (`none` stays `none`):
+
+```bash
+[ -n "<WORK_DIR printed above>" ] && [ -d "<WORK_DIR printed above>" ] || exit 1
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op mark-ended --state "<WORK_DIR printed above>/{identifier}/state.json" \
+  --step requirements --result '{chain_result}' --set 'flags={chain_flags}'
+```
+
+On a branch that does not hand off (steps 2 and 4), print the chain's final report and show it
+to the user as printed. The chain ends here, so this is its report:
+
+```bash
+[ -n "<WORK_DIR printed above>" ] && [ -d "<WORK_DIR printed above>" ] || exit 1
+if [ -f "${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh" ]; then
+  CHAIN="${CLAUDE_PLUGIN_ROOT}/shared/delivery-chain/chain-state.sh"
+else
+  CHAIN="$HOME/.claude/shared/delivery-chain/chain-state.sh"
+fi
+bash "$CHAIN" --op report --state "<WORK_DIR printed above>/{identifier}/state.json"
+```
 
 ---
 

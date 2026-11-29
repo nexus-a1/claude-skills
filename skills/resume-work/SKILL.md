@@ -665,7 +665,11 @@ Options:
 Dispatch logic based on `state.json` type field:
 
 - `type: "proposal"` → Trigger `/create-proposal` with loaded context
-- `type: "implementation"` → Trigger `/implement` to resume
+- `type: "implementation"` → Trigger `/implement` to resume, whatever its status. For a delivery-chain session (`handoff.implement` in its
+  state, CL-160) `/implement` works out the step itself: it carries on implementing, or hands
+  straight to `/pr-review --auto-fix` or `/monitor-pr` after checking the saved PR. A chain
+  whose implementation has finished is `completed`, so it does not appear in the no-argument
+  list: resume it by name
 - `type: "requirements"` with `status: "completed"` → Offer `/implement` to start implementation
 - `type: "requirements"` with `status: "in_progress"` → Resume requirements gathering
 - `type: "brainstorm"` → Resume brainstorm or offer `/create-requirements --from-brainstorm {slug}`

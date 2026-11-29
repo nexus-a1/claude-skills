@@ -24,7 +24,7 @@ Identify the project's architecture style and validate the plan follows it:
 | **Modular/Feature** | Each module owns its data and exports a public API. | Cross-module direct DB access, reaching into another module's internals |
 | **MVC** | Models hold data/validation. Controllers are thin. Views have no logic. | Fat controllers, business logic in views, model-to-model coupling |
 
-If the project has rules loaded (check `~/.claude/rules/` or project-local `.claude/rules/`), validate against those specific rules.
+If the project has rules loaded (check `${CLAUDE_PLUGIN_ROOT}/rules/`, `~/.claude/rules/` or project-local `.claude/rules/`), validate against those specific rules.
 
 ### 2. SOLID Principles
 

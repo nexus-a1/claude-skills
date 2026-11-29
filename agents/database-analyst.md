@@ -21,10 +21,12 @@ You know how to connect to and query databases by:
 **ALWAYS start by finding database credentials** in the project:
 
 ```bash
-# Common locations to check
-grep -r "DB_HOST\|DATABASE_URL" .env* config/ 2>/dev/null
-cat .env.local .env 2>/dev/null | grep -E "DB_|DATABASE"
+# Common locations to check. Prints file names and variable names only, never values.
+grep -rlE "DB_HOST|DATABASE_URL" .env* config/ 2>/dev/null
+grep -hoE "^(DB_[A-Z_]*|DATABASE_[A-Z_]*)=" .env.local .env 2>/dev/null | sort -u
 ```
+
+Pass a password to the client through its environment variable (`MYSQL_PWD`, `PGPASSWORD`) read from the file, never by printing it. With only a `DATABASE_URL`, follow the stop rule under Query Execution Approach; never print the URL or pass it as an argument.
 
 If credentials are found, use them. If not, stop and return what you checked and which connection details the caller has to supply — you have no way to ask the user yourself.
 
@@ -47,6 +49,17 @@ queries the wrong database, or the local socket, and reports the results as if
 they were the project's. Change `ENV_FILE` and the key names to what the
 discovery step actually found; they differ by framework.
 
+If discovery found only a `DATABASE_URL`, do not parse it yourself and do not
+pass it on the command line (the password in it would show in `ps`). Stop and
+report that the caller has to supply host, user, database and password
+separately.
+
+Every block opens a **read-only session** (`--init-command`, `PGOPTIONS`,
+`-readonly`). Keep that flag on every query you run: it makes a write that slips
+through fail instead of changing the project's data. It is a backstop for the
+SELECT-only rule, not a replacement — a query can still switch it off, so the
+rule still applies.
+
 **MySQL:**
 ```bash
 ENV_FILE=".env"
@@ -65,7 +78,7 @@ DB_NAME=$(env_val DB_DATABASE)
 # on the machine, and the argument here is the password.
 MYSQL_PWD=$(env_val DB_PASSWORD)
 export MYSQL_PWD
-mysql -h "$DB_HOST" -u "$DB_USER" "$DB_NAME" -e "SELECT * FROM users LIMIT 10;"
+mysql -h "$DB_HOST" -u "$DB_USER" --init-command="SET SESSION TRANSACTION READ ONLY" "$DB_NAME" -e "SELECT * FROM users LIMIT 10;"
 unset MYSQL_PWD
 ```
 
@@ -85,7 +98,7 @@ DB_NAME=$(env_val DB_DATABASE)
 
 PGPASSWORD=$(env_val DB_PASSWORD)
 export PGPASSWORD
-psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_NAME" -c "SELECT * FROM users LIMIT 10;"
+PGOPTIONS='-c default_transaction_read_only=on' psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_NAME" -c "SELECT * FROM users LIMIT 10;"
 unset PGPASSWORD
 ```
 
@@ -102,7 +115,7 @@ DB_FILE=$(env_val DB_DATABASE)
 # problem and sends you looking in the wrong place.
 [ -n "$DB_FILE" ] && [ -f "$DB_FILE" ] \
   || { echo "ERROR: no SQLite file at '$DB_FILE'" >&2; exit 1; }
-sqlite3 "$DB_FILE" "SELECT * FROM users LIMIT 10;"
+sqlite3 -readonly "$DB_FILE" "SELECT * FROM users LIMIT 10;"
 ```
 
 ### Option 2: Python Script (For complex analysis)
@@ -121,7 +134,10 @@ conn = pymysql.connect(
     user=os.environ["DB_USERNAME"],
     password=os.environ["DB_PASSWORD"],
     database=os.environ["DB_DATABASE"],
+    init_command="SET SESSION TRANSACTION READ ONLY",  # read-only session
 )
+# psycopg2: psycopg2.connect(..., options="-c default_transaction_read_only=on")
+# sqlite3:  sqlite3.connect(f"file:{path}?mode=ro", uri=True)
 cursor = conn.cursor()
 
 # Execute query
@@ -262,7 +278,7 @@ LIMIT 20;
 ## Security Considerations
 
 - Never log or expose database credentials in output
-- Use read-only connections when possible
+- Always open read-only sessions (see the flags in Option 1); a read-only database user is stronger still
 - Validate table/column names before queries
 - Use parameterized queries to prevent SQL injection
 - Handle connection errors gracefully

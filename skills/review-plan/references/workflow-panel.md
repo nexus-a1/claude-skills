@@ -342,8 +342,10 @@ var LENSES = [
 // survived the same reviewer three times.
 //
 // Only quality-guard is also a reviewer above, and it sees a different context
-// in each role. code-reviewer and second-reader review nothing in round one,
+// in each role. code-reviewer and archaeologist review nothing in round one,
 // so two of the three challengers have no stake in the findings they judge.
+// citation is archaeologist (read-only): the check is mechanical. Models come
+// from agent frontmatter only.
 var PERSPECTIVES = [
   {
     key: 'occurs',
@@ -355,7 +357,7 @@ var PERSPECTIVES = [
   },
   {
     key: 'citation',
-    agentType: 'nexus:second-reader',
+    agentType: 'nexus:archaeologist',
     effort: 'low',
     question: 'Is the cited evidence admissible? Compare the quoted plan text against the claim. Refute if '
             + 'the citation does not support the claim, or CONTRADICTS it, or is so generic that it would '
